@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visor PGN</title>
+    <link rel="stylesheet" href="lichess-pgn-viewer.css">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Noto Sans', sans-serif;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #edebe9;
+            color: #4a4a4a;
+        }
+        h1 { color: #333; text-align: center; }
+
+        /* TEMA CLARO */
+        .lpv {
+            --c-bg-high: #fff !important;
+            --c-bg-low: #edebe9 !important;
+            --c-font: #4a4a4a !important;
+            --c-font-dim: #787878 !important;
+            --c-accent: #629924 !important;
+            background: #edebe9 !important;
+        }
+        .lpv .lpv__side { background: #f6f6f6 !important; }
+        .lpv .lpv__moves { background: #fff !important; }
+        .lpv .lpv__player { background: #fff !important; color: #4a4a4a !important; }
+        .lpv .lpv__player__name { color: #333 !important; }
+        .lpv .lpv__moves move { color: #4a4a4a !important; }
+        .lpv .lpv__moves move.current { background: rgba(255,199,0,0.5) !important; }
+        .lpv .lpv__moves comment { color: #666 !important; }
+        .lpv .lpv__controls { background: #d9d9d9 !important; }
+        .lpv .lpv__controls button { color: #4a4a4a !important; }
+        .lpv .lpv__menu { background: #fff !important; }
+        .lpv .lpv__menu a { color: #4a4a4a !important; }
+
+        /* TABLERO MARRÓN */
+        .lpv cg-board {
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cdefs%3E%3Cpattern id='board' width='2' height='2' patternUnits='userSpaceOnUse'%3E%3Crect width='1' height='1' fill='%23f0d9b5'/%3E%3Crect x='1' width='1' height='1' fill='%23b58863'/%3E%3Crect y='1' width='1' height='1' fill='%23b58863'/%3E%3Crect x='1' y='1' width='1' height='1' fill='%23f0d9b5'/%3E%3C/pattern%3E%3C/defs%3E%3Crect width='8' height='8' fill='url(%23board)'/%3E%3C/svg%3E") !important;
+        }
+        .lpv cg-board square.last-move { background: rgba(155,199,0,0.41) !important; }
+
+        /* UI */
+        .card { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .card h2 { margin-top: 0; color: #333; }
+        .row { display: flex; gap: 20px; flex-wrap: wrap; }
+        .col { flex: 1; min-width: 280px; }
+        .col h3 { font-size: 1em; color: #666; margin-bottom: 10px; }
+        input[type="file"] { width: 100%; padding: 12px; border: 2px dashed #ccc; border-radius: 8px; background: #fafafa; }
+        textarea { width: 100%; min-height: 100px; padding: 12px; border: 2px solid #ddd; border-radius: 8px; font-family: monospace; }
+        .btn { padding: 10px 20px; background: #629924; color: #fff; border: none; border-radius: 6px; cursor: pointer; margin: 10px 5px 0 0; }
+        .btn:hover { background: #4d7a1c; }
+        .btn-gray { background: #888; }
+        select { padding: 10px; font-size: 1em; min-width: 400px; max-width: 100%; border-radius: 4px; border: 1px solid #ccc; }
+        .info { margin-top: 10px; color: #666; font-size: 0.9em; }
+        .msg { padding: 10px; border-radius: 6px; margin-top: 15px; }
+        .msg-ok { background: #d4edda; color: #155724; }
+        .msg-err { background: #f8d7da; color: #721c24; }
+        .hidden { display: none; }
+        #visor-container { max-width: 850px; margin: 0 auto; min-height: 400px; }
+    </style>
+</head>
+<body>
+    <h1>♟️ Visor de Partidas PGN</h1>
+    
+    <div class="card">
+        <h2>Cargar Partida</h2>
+        <div class="row">
+            <div class="col">
+                <h3>📁 Subir archivo</h3>
+                <input type="file" id="archivo" accept=".pgn,.txt">
+            </div>
+            <div class="col">
+                <h3>📋 Pegar PGN</h3>
+                <textarea id="texto" placeholder="Pega aquí..."></textarea>
+                <button class="btn" id="btnCargar">Cargar</button>
+                <button class="btn btn-gray" id="btnEjemplo">Ejemplo</button>
+            </div>
+        </div>
+        <div id="mensaje"></div>
+    </div>
+
+    <div id="selectorDiv" class="card hidden">
+        <label><strong>Seleccionar partida:</strong></label>
+        <select id="selector"></select>
+        <div id="info" class="info"></div>
+    </div>
+
+    <div class="card">
+        <div id="visor-container"></div>
+    </div>
+
+    <script type="module">
+        import LichessPgnViewer from './lichess-pgn-viewer.js';
+        
+        // ============================================
+        // VARIABLES GLOBALES
+        // ============================================
+        const PARTIDAS = [];
+        let visorActual = null;
+        
+        // ============================================
+        // ELEMENTOS DOM
+        // ============================================
+        const $container = document.getElementById('visor-container');
+        const $selector = document.getElementById('selector');
+        const $selectorDiv = document.getElementById('selectorDiv');
+        const $mensaje = document.getElementById('mensaje');
+        const $info = document.getElementById('info');
+        const $texto = document.getElementById('texto');
+        const $archivo = document.getElementById('archivo');
+        
+        // ============================================
+        // MOSTRAR PARTIDA
+        // ============================================
+        function mostrarPartida(indice) {
+            console.log('=== mostrarPartida ===');
+            console.log('Índice:', indice);
+            console.log('Total partidas:', PARTIDAS.length);
+            console.log('Container existe:', !!$container);
+            
+            if (indice < 0 || indice >= PARTIDAS.length) {
+                console.error('Índice fuera de rango');
+                return;
+            }
+            
+            const pgn = PARTIDAS[indice];
+            console.log('PGN length:', pgn.length);
+            
+            // Limpiar container
+            $container.innerHTML = '';
+            
+            // Crear nuevo div
+            const nuevoDiv = document.createElement('div');
+            $container.appendChild(nuevoDiv);
+            
+            // Crear visor
+            try {
+                visorActual = LichessPgnViewer(nuevoDiv, {
+                    pgn: pgn,
+                    showPlayers: true,
+                    showClocks: true,
+                    showMoves: 'auto',
+                    showControls: true,
+                    scrollToMove: true,
+                    orientation: 'white'
+                });
+                console.log('Visor creado OK');
+                actualizarInfo(indice);
+            } catch (e) {
+                console.error('Error creando visor:', e);
+                mostrarMsg('Error: ' + e.message, 'err');
+            }
+        }
+        
+        // ============================================
+        // PROCESAR PGN
+        // ============================================
+        function procesarPGN(contenido) {
+            console.log('=== procesarPGN ===');
+            console.log('Contenido length:', contenido.length);
+            
+            // Limpiar array
+            PARTIDAS.length = 0;
+            
+            // Separar partidas
+            let actual = [];
+            const lineas = contenido.split('\n');
+            
+            for (const linea of lineas) {
+                if (linea.trim().startsWith('[Event ') && actual.length > 0) {
+                    const p = actual.join('\n').trim();
+                    if (p.length > 20) PARTIDAS.push(p);
+                    actual = [];
+                }
+                actual.push(linea);
+            }
+            
+            // Última partida
+            const ultima = actual.join('\n').trim();
+            if (ultima.length > 20) PARTIDAS.push(ultima);
+            
+            console.log('Partidas encontradas:', PARTIDAS.length);
+            
+            if (PARTIDAS.length === 0) {
+                mostrarMsg('No se encontraron partidas válidas', 'err');
+                return;
+            }
+            
+            // Actualizar selector
+            if (PARTIDAS.length > 1) {
+                $selector.innerHTML = PARTIDAS.map((p, i) => {
+                    const w = extraerTag(p, 'White') || '?';
+                    const b = extraerTag(p, 'Black') || '?';
+                    const r = extraerTag(p, 'Result') || '*';
+                    const e = extraerTag(p, 'Event') || '';
+                    return `<option value="${i}">${i+1}. ${w} vs ${b} (${r}) - ${e}</option>`;
+                }).join('');
+                $selectorDiv.classList.remove('hidden');
+                mostrarMsg(PARTIDAS.length + ' partidas encontradas', 'ok');
+            } else {
+                $selectorDiv.classList.add('hidden');
+                mostrarMsg('Partida cargada', 'ok');
+            }
+            
+            // Mostrar primera
+            mostrarPartida(0);
+        }
+        
+        // ============================================
+        // UTILIDADES
+        // ============================================
+        function extraerTag(pgn, tag) {
+            const m = pgn.match(new RegExp(`\\[${tag}\\s+"([^"]*)"\\]`));
+            return m ? m[1] : null;
+        }
+        
+        function actualizarInfo(indice) {
+            const pgn = PARTIDAS[indice];
+            if (!pgn) return;
+            
+            const partes = [];
+            const fecha = extraerTag(pgn, 'Date');
+            const lugar = extraerTag(pgn, 'Site');
+            const eco = extraerTag(pgn, 'ECO');
+            const eloW = extraerTag(pgn, 'WhiteElo');
+            const eloB = extraerTag(pgn, 'BlackElo');
+            
+            if (fecha) partes.push('📅 ' + fecha);
+            if (lugar) partes.push('📍 ' + lugar);
+            if (eco && eco !== '?') partes.push('📖 ' + eco);
+            if (eloW && eloW !== '0') partes.push('⭐ ' + eloW + ' - ' + (eloB || '?'));
+            
+            $info.textContent = partes.join('  |  ');
+        }
+        
+        function mostrarMsg(texto, tipo) {
+            $mensaje.className = 'msg msg-' + tipo;
+            $mensaje.textContent = texto;
+            if (tipo === 'ok') setTimeout(() => $mensaje.className = '', 4000);
+        }
+        
+        // ============================================
+        // EVENT LISTENERS
+        // ============================================
+        
+        // Selector de partida
+        $selector.addEventListener('change', function() {
+            const idx = parseInt(this.value);
+            console.log('Selector cambió a:', idx);
+            mostrarPartida(idx);
+        });
+        
+        // Botón cargar
+        document.getElementById('btnCargar').addEventListener('click', function() {
+            const texto = $texto.value.trim();
+            if (!texto) {
+                mostrarMsg('Introduce un PGN', 'err');
+                return;
+            }
+            procesarPGN(texto);
+        });
+        
+        // Botón ejemplo
+        document.getElementById('btnEjemplo').addEventListener('click', function() {
+            $texto.value = `[Event "Ejemplo"]
+[White "Carlsen"]
+[Black "Nakamura"]
+[Result "1-0"]
+[WhiteElo "2830"]
+[BlackElo "2780"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bb5 Nf6 4. d3 Bc5 5. O-O O-O 6. Nc3 d6 1-0`;
+            procesarPGN($texto.value);
+        });
+        
+        // Archivo
+        $archivo.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            console.log('Cargando archivo:', file.name);
+            
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                console.log('Archivo leído, procesando...');
+                procesarPGN(ev.target.result);
+            };
+            reader.readAsText(file);
+        });
+        
+        // ============================================
+        // INICIAR
+        // ============================================
+        console.log('Visor PGN iniciado');
+        console.log('Container:', $container);
+        
+        // Cargar ejemplo al inicio
+        document.getElementById('btnEjemplo').click();
+    </script>
+</body>
+</html>
